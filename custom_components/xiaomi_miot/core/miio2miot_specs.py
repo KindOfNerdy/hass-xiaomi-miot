@@ -584,13 +584,11 @@ MIIO_TO_MIOT_SPECS = {
                 'method': 'get_prop',
                 'params': ['auto'],
                 'values': ['auto'],
-                'delay': 2,
             },
             {
                 'method': 'get_prop',
                 'params': ['state'],
                 'values': ['state'],
-                'delay': 2,
             },
         ],
         'miio_specs': {
@@ -612,6 +610,12 @@ MIIO_TO_MIOT_SPECS = {
             'prop.2.6': {'prop': 'time', 'template': '{{ (value|string).split(":")[1]|default(0)|int }}'},
             'prop.2.7': {'prop': 'step', 'template': '{{ (value|string).split(":")[1]|default(0)|int }}'},
             'prop.2.8': {'prop': 'calorie', 'template': '{{ (value|string).split(":")[1]|default(0)|int }}'},
+            # 0: automatic, 1: manual, 2: standby
+            'prop.2.101': {
+                'prop': 'mode',
+                'setter': True,
+                'template': '{{ (value|string).split(":")[1]|default(2)|int }}',
+            },
         },
     },
 

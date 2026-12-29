@@ -367,7 +367,19 @@
     {
       "iid": 2,
       "properties": [
-        {"iid": 4, "value-range": [0.5, 6, 0.1]}
+        {"iid": 4, "value-range": [0.5, 6, 0.1]},
+        {
+          "iid": 101,
+          "type": "urn:miot-spec-v2:property:operating-mode:00000000",
+          "description": "Operating Mode",
+          "format": "uint8",
+          "access": ["read", "write"],
+          "value-list": [
+            {"value": 0, "description": "Automatic"},
+            {"value": 1, "description": "Manual"},
+            {"value": 2, "description": "Standby"}
+          ]
+        }
       ]
     }
   ],

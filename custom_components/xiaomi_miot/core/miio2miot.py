@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 import voluptuous as vol
 from typing import Tuple
 
@@ -36,6 +37,7 @@ class Miio2MiotHelper:
                 self.miio_props.append(p)
         self.extend_miio_props(config.get('miio_props', []))
         self.miio_props_values = {}
+        self.written_props = {}
 
     @staticmethod
     def from_model(hass, model, miot_spec, from_model=None):
@@ -118,6 +120,7 @@ class Miio2MiotHelper:
         if mapping is None:
             mapping = device.mapping or {}
         rls = []
+        started = time.monotonic()
         if dic := await self.async_get_miio_props(device, tries=tries, timeout=timeout):
             for k, v in mapping.items():
                 u = MiotSpec.unique_prop(v, valid=True)
@@ -125,6 +128,8 @@ class Miio2MiotHelper:
                 p = c.get('prop')
                 if not p:
                     continue
+                if self.written_props.get(p, 0) > started:
+                    continue  # written during this poll, the polled value may be the old one
                 val = dic.get(p)
                 prop = self.miot_spec.specs.get(u)
                 if prop and isinstance(prop, MiotProperty):
@@ -218,6 +223,8 @@ class Miio2MiotHelper:
         iok = ret == ['ok']
         if self.config.get('ignore_result'):
             iok = ret or isinstance(ret, list)
+        if iok and (p := cfg.get('prop')):
+            self.written_props[p] = time.monotonic()
         cbk = cfg.get('set_callback')
         if iok and cbk:
             cbk(prop=cfg.get('prop'), config=cfg, setter=setter, params=pms, props=self.miio_props_values)

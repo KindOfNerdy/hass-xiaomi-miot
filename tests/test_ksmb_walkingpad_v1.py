@@ -1,5 +1,7 @@
 import asyncio
+import json
 import time
+from pathlib import Path
 
 from custom_components.xiaomi_miot.core.miio2miot import Miio2MiotHelper
 
@@ -13,7 +15,7 @@ RESPONSES = {
 }
 
 
-async def test_ksmb_walkingpad_v1_poll_waits_without_blocking(hass, load_miot_spec, monkeypatch):
+async def test_ksmb_walkingpad_v1_poll(hass, load_miot_spec, monkeypatch):
     calls = []
 
     async def fake_sleep(delay, *args):
@@ -36,9 +38,7 @@ async def test_ksmb_walkingpad_v1_poll_waits_without_blocking(hass, load_miot_sp
 
     assert calls == [
         ("get_prop", "all"),
-        ("sleep", 2),
         ("get_prop", "auto"),
-        ("sleep", 2),
         ("get_prop", "state"),
     ]
     assert {r["piid"]: r["value"] for r in results} == {
@@ -51,3 +51,74 @@ async def test_ksmb_walkingpad_v1_poll_waits_without_blocking(hass, load_miot_sp
         7: 110,
         8: 2500,
     }
+
+
+class Pad:
+    """Keeps its state and lets a test act in the middle of a poll."""
+
+    def __init__(self):
+        self.mode = 1
+        self.speed = 4.6
+        self.during_poll = None
+        self.sent = []
+
+    async def async_send(self, method, params=None, **kwargs):
+        if method == "set_mode":
+            self.mode = params[0]
+        elif method == "set_speed":
+            self.speed = float(params[0])
+        if method != "get_prop":
+            self.sent.append([method, params])
+            return ["ok"]
+        if params == ["all"]:
+            result = [f"mode:{self.mode}", "time:65", f"sp:{self.speed}", "dist:60", "cal:2500", "step:110"]
+            if self.during_poll:
+                await self.during_poll()
+            return result
+        return RESPONSES[params[0]]
+
+
+def make_helper(hass, load_miot_spec):
+    spec = load_miot_spec(f"{MODEL}.json")
+    extend = Path(__file__).parent.parent / "custom_components/xiaomi_miot/core/miot_specs_extend.json"
+    spec.extend_specs(services=json.loads(extend.read_text(encoding="utf-8"))[MODEL])
+    return Miio2MiotHelper.from_model(hass, MODEL, spec)
+
+
+async def poll(helper, pad):
+    mapping = {f"prop.2.{piid}": {"siid": 2, "piid": piid} for piid in [*range(1, 9), 101]}
+    return {r["piid"]: r["value"] for r in await helper.async_get_miot_props(pad, mapping)}
+
+
+async def test_ksmb_walkingpad_v1_operating_mode(hass, load_miot_spec):
+    helper = make_helper(hass, load_miot_spec)
+    pad = Pad()
+    prop = helper.miot_spec.specs["prop.2.101"]
+    assert prop.name == "operating_mode"
+    assert prop.list_descriptions() == ["Automatic", "Manual", "Standby"]
+    for value in (0, 1, 2):
+        result = await helper.async_set_property(pad, 2, 101, value)
+        assert result["code"] == 0
+        assert pad.sent[-1] == ["set_mode", [value]]
+        values = await poll(helper, pad)
+        assert values[101] == value
+        assert values[1] is (value != 2)
+
+
+async def test_ksmb_walkingpad_v1_write_during_poll_wins(hass, load_miot_spec):
+    helper = make_helper(hass, load_miot_spec)
+    pad = Pad()
+
+    async def write():
+        await helper.async_set_property(pad, 2, 4, 4.4)
+        await helper.async_set_property(pad, 2, 101, 0)
+
+    pad.during_poll = write
+    values = await poll(helper, pad)
+    # the poll read 4.6 and manual before the write, both must not come through
+    assert not {1, 4, 101} & set(values)
+    assert values[7] == 110
+
+    pad.during_poll = None
+    values = await poll(helper, pad)
+    assert (values[4], values[101]) == (4.4, 0)
