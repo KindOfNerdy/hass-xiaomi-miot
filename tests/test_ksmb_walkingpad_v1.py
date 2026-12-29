@@ -5,7 +5,7 @@ from custom_components.xiaomi_miot.core.miio2miot import Miio2MiotHelper
 
 MODEL = "ksmb.walkingpad.v1"
 
-# "all" as reported in issue #261, with values of a running belt
+# response format from issue #261, made-up values of a running belt
 RESPONSES = {
     "all": ["mode:1", "time:65", "sp:3.5", "dist:60", "cal:2500", "step:110"],
     "auto": [1],
