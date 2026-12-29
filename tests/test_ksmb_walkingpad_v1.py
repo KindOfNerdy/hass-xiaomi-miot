@@ -3,7 +3,10 @@ import json
 import time
 from pathlib import Path
 
+import pytest
+
 from custom_components.xiaomi_miot.core.miio2miot import Miio2MiotHelper
+from custom_components.xiaomi_miot.core.utils import DeviceException
 
 MODEL = "ksmb.walkingpad.v1"
 
@@ -61,6 +64,8 @@ class Pad:
         self.speed = 4.6
         self.during_poll = None
         self.sent = []
+        self.lost = set()
+        self.polled = {}
 
     async def async_send(self, method, params=None, **kwargs):
         if method == "set_mode":
@@ -70,6 +75,9 @@ class Pad:
         if method != "get_prop":
             self.sent.append([method, params])
             return ["ok"]
+        self.polled[params[0]] = kwargs
+        if params[0] in self.lost:
+            raise DeviceException("No response from the device 192.0.2.1")
         if params == ["all"]:
             result = [f"mode:{self.mode}", "time:65", f"sp:{self.speed}", "dist:60", "cal:2500", "step:110"]
             if self.during_poll:
@@ -122,3 +130,20 @@ async def test_ksmb_walkingpad_v1_write_during_poll_wins(hass, load_miot_spec):
     pad.during_poll = None
     values = await poll(helper, pad)
     assert (values[4], values[101]) == (4.4, 0)
+
+
+async def test_ksmb_walkingpad_v1_lost_answer_keeps_the_rest(hass, load_miot_spec):
+    helper = make_helper(hass, load_miot_spec)
+    pad = Pad()
+    pad.lost = {"auto", "state"}
+    values = await poll(helper, pad)
+    assert (values[4], values[7], values[101]) == (4.6, 110, 1)
+    assert not {2, 3} & set(values)
+    assert pad.polled["all"]["tries"] == 3
+
+    pad.lost = {"all"}
+    with pytest.raises(DeviceException):
+        await poll(helper, pad)
+
+    pad.lost = set()
+    assert {2, 3} <= set(await poll(helper, pad))

@@ -38,6 +38,7 @@ class Miio2MiotHelper:
         self.extend_miio_props(config.get('miio_props', []))
         self.miio_props_values = {}
         self.written_props = {}
+        self.missing_props = set()
 
     @staticmethod
     def from_model(hass, model, miot_spec, from_model=None):
@@ -77,15 +78,23 @@ class Miio2MiotHelper:
                 _LOGGER.error('%s: Got MiioException: %s while get_prop(%s)', self.model, exc, self.miio_props)
             except TypeError:
                 _LOGGER.error('%s: Got TypeError while get_prop(%s)', self.model, self.miio_props, exc_info=True)
+        self.missing_props = set()
         if cls := self.config.get('miio_commands'):
             for c in cls:
                 if dly := c.get('delay', 0):
                     await asyncio.sleep(dly)
                 pms = c.get('params', [])
                 try:
-                    vls = await device.async_send(c['method'], pms, **send_kwargs)
+                    vls = await device.async_send(c['method'], pms, **{
+                        **send_kwargs,
+                        **{k: c[k] for k in ('tries', 'timeout') if k in c},
+                    })
                 except (DeviceException, OSError, TypeError, UnboundLocalError) as exc:
                     if is_offline_exception(exc):
+                        if c.get('optional'):
+                            # a lost answer must not discard what the other commands returned
+                            self.missing_props.update(c.get('values', []))
+                            continue
                         raise exc
                     if not c.get('ignore_error'):
                         _LOGGER.error('%s: Got MiioException: %s while %s(%s)', self.model, exc, c['method'], pms)
@@ -127,6 +136,8 @@ class Miio2MiotHelper:
                 c = self.specs.get(u, {})
                 p = c.get('prop')
                 if not p:
+                    continue
+                if p in self.missing_props:
                     continue
                 if self.written_props.get(p, 0) > started:
                     continue  # written during this poll, the polled value may be the old one
